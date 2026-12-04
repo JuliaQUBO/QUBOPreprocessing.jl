@@ -14,6 +14,13 @@ updates:
     groups:
       docs-julia-dependencies:
         patterns: ['*']
+  - package-ecosystem: julia
+    directory: /test/integration
+    schedule:
+      interval: weekly
+    groups:
+      integration-test-julia-dependencies:
+        patterns: ['*']
   - package-ecosystem: github-actions
     directory: /
     schedule:
