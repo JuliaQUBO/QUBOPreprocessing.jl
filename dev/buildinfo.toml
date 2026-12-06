@@ -1,7 +1,7 @@
 channel = "dev"
-commit = "11ccc32cd11f443720283801ff89adbffe038aa2"
+commit = "5edc61117de514e20961fbbf4bd9ad51c3a56096"
 release_tag = ""
-tree = "22924fa6b2be65287df9554f7fc05af604a32a07"
+tree = "10a73d30ed20597e5c1d3f2ce93204bfad8819a9"
 package = "QUBOPreprocessing"
 dirty = false
 version = "0.2.2"
