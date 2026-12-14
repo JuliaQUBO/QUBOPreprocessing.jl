@@ -37,6 +37,16 @@ struct _ProbingPairWitness
     assume_var_2::Int
     assume_val_2::Int
     branch_steps_2::Tuple{Vararg{DominanceStep}}
+    function _ProbingPairWitness(
+        assume_var_1::Int,
+        assume_val_1::Int,
+        @nospecialize(branch_steps_1::Tuple{Vararg{DominanceStep}}),
+        assume_var_2::Int,
+        assume_val_2::Int,
+        @nospecialize(branch_steps_2::Tuple{Vararg{DominanceStep}}),
+    )
+        return new(assume_var_1, assume_val_1, branch_steps_1, assume_var_2, assume_val_2, branch_steps_2)
+    end
 end
 
 struct _RoofSCCPairWitness
@@ -48,6 +58,18 @@ struct _RoofSCCPairWitness
     scc_literals::Tuple{Vararg{Int}}
     batch_contractions::Tuple{Vararg{Tuple{Int,Int,Int}}}
     batch_index::Int
+    function _RoofSCCPairWitness(
+        roof_lower::_Exact,
+        max_flow::_Exact,
+        @nospecialize(flow_edges::Tuple{Vararg{Tuple{Int,Int,_Exact}}}),
+        witness_upper::_Exact,
+        @nospecialize(witness_state::Tuple{Vararg{Int}}),
+        @nospecialize(scc_literals::Tuple{Vararg{Int}}),
+        @nospecialize(batch_contractions::Tuple{Vararg{Tuple{Int,Int,Int}}}),
+        batch_index::Int,
+    )
+        return new(roof_lower, max_flow, flow_edges, witness_upper, witness_state, scc_literals, batch_contractions, batch_index)
+    end
 end
 
 """
@@ -159,12 +181,32 @@ struct ProbingStep <: _ProofRecord
     persistency::Symbol
     probed_variable::Int
     alt_branch_steps::Tuple{Vararg{DominanceStep}}
+    function ProbingStep(
+        variable::Int,
+        value::Int,
+        probed_value::Int,
+        branch_lower::_Exact,
+        witness_upper::_Exact,
+        @nospecialize(witness_state::Tuple{Vararg{Int}}),
+        @nospecialize(branch_steps::Tuple{Vararg{DominanceStep}}),
+        constant::_Exact,
+        predecessors::Int,
+        method::Symbol,
+        scope_length::Int,
+        persistency::Symbol,
+        probed_variable::Int,
+        @nospecialize(alt_branch_steps::Tuple{Vararg{DominanceStep}}),
+    )
+        return new(variable, value, probed_value, branch_lower, witness_upper, witness_state,
+                   branch_steps, constant, predecessors, method, scope_length, persistency,
+                   probed_variable, alt_branch_steps)
+    end
 end
-ProbingStep(i, v, pv, blo, wup, ws, bs, c, p, m) =
+ProbingStep(i, v, pv, blo, wup, @nospecialize(ws), @nospecialize(bs), c, p, m) =
     ProbingStep(i, v, pv, blo, wup, ws, bs, c, p, m, -1, :strong, i, ())
-ProbingStep(i, v, pv, blo, wup, ws, bs, c, p, m, sc) =
+ProbingStep(i, v, pv, blo, wup, @nospecialize(ws), @nospecialize(bs), c, p, m, sc) =
     ProbingStep(i, v, pv, blo, wup, ws, bs, c, p, m, sc, :strong, i, ())
-ProbingStep(i, v, pv, blo, wup, ws, bs, c, p, m, sc, pers) =
+ProbingStep(i, v, pv, blo, wup, @nospecialize(ws), @nospecialize(bs), c, p, m, sc, pers) =
     ProbingStep(i, v, pv, blo, wup, ws, bs, c, p, m, sc, pers, i, ())
 
 """
@@ -187,10 +229,27 @@ struct RoofDualityStep <: _ProofRecord
     method::Symbol
     scope_length::Int
     persistency::Symbol
+    function RoofDualityStep(
+        variable::Int,
+        value::Int,
+        roof_lower::_Exact,
+        max_flow::_Exact,
+        @nospecialize(flow_edges::Tuple{Vararg{Tuple{Int,Int,_Exact}}}),
+        @nospecialize(batch_fixings::Tuple{Vararg{Pair{Int,Int}}}),
+        batch_index::Int,
+        constant::_Exact,
+        predecessors::Int,
+        method::Symbol,
+        scope_length::Int,
+        persistency::Symbol,
+    )
+        return new(variable, value, roof_lower, max_flow, flow_edges, batch_fixings,
+                   batch_index, constant, predecessors, method, scope_length, persistency)
+    end
 end
-RoofDualityStep(i, v, rlo, mf, fe, bf, bi, c, p, m) =
+RoofDualityStep(i, v, rlo, mf, @nospecialize(fe), @nospecialize(bf), bi, c, p, m) =
     RoofDualityStep(i, v, rlo, mf, fe, bf, bi, c, p, m, -1, :strong)
-RoofDualityStep(i, v, rlo, mf, fe, bf, bi, c, p, m, sc) =
+RoofDualityStep(i, v, rlo, mf, @nospecialize(fe), @nospecialize(bf), bi, c, p, m, sc) =
     RoofDualityStep(i, v, rlo, mf, fe, bf, bi, c, p, m, sc, :strong)
 
 """
@@ -219,10 +278,30 @@ struct SubmodularCutStep <: _ProofRecord
     method::Symbol
     scope_length::Int
     persistency::Symbol
+    function SubmodularCutStep(
+        variable::Int,
+        value::Int,
+        @nospecialize(component_variables::Tuple{Vararg{Int}}),
+        @nospecialize(gauge::Tuple{Vararg{Int}}),
+        component_opt::_Exact,
+        max_flow::_Exact,
+        @nospecialize(flow_edges::Tuple{Vararg{Tuple{Int,Int,_Exact}}}),
+        @nospecialize(batch_fixings::Tuple{Vararg{Pair{Int,Int}}}),
+        batch_index::Int,
+        constant::_Exact,
+        predecessors::Int,
+        method::Symbol,
+        scope_length::Int,
+        persistency::Symbol,
+    )
+        return new(variable, value, component_variables, gauge, component_opt, max_flow,
+                   flow_edges, batch_fixings, batch_index, constant, predecessors, method,
+                   scope_length, persistency)
+    end
 end
-SubmodularCutStep(i, v, cv, g, copt, mf, fe, bf, bi, c, p, m) =
+SubmodularCutStep(i, v, @nospecialize(cv), @nospecialize(g), copt, mf, @nospecialize(fe), @nospecialize(bf), bi, c, p, m) =
     SubmodularCutStep(i, v, cv, g, copt, mf, fe, bf, bi, c, p, m, -1, :strong)
-SubmodularCutStep(i, v, cv, g, copt, mf, fe, bf, bi, c, p, m, sc) =
+SubmodularCutStep(i, v, @nospecialize(cv), @nospecialize(g), copt, mf, @nospecialize(fe), @nospecialize(bf), bi, c, p, m, sc) =
     SubmodularCutStep(i, v, cv, g, copt, mf, fe, bf, bi, c, p, m, sc, :strong)
 
 """
@@ -259,10 +338,31 @@ struct MaxCutStep <: _ProofRecord
     method::Symbol
     scope_length::Int
     persistency::Symbol
+    function MaxCutStep(
+        eliminated::Int,
+        representative::Int,
+        anchor::Int,
+        sign::Int,
+        orig_sign::Int,
+        value::Int,
+        margin::_Exact,
+        direct_weight::_Exact,
+        non_triangle_slack::_Exact,
+        @nospecialize(triangles::Tuple{Vararg{Tuple{Int,_Exact,_Exact,_Exact,_Exact}}}),
+        constant::_Exact,
+        predecessors::Int,
+        method::Symbol,
+        scope_length::Int,
+        persistency::Symbol,
+    )
+        return new(eliminated, representative, anchor, sign, orig_sign, value, margin,
+                   direct_weight, non_triangle_slack, triangles, constant, predecessors,
+                   method, scope_length, persistency)
+    end
 end
-MaxCutStep(u, v, a, s, os, val, mrg, dw, nts, tris, c, p, m) =
+MaxCutStep(u, v, a, s, os, val, mrg, dw, nts, @nospecialize(tris), c, p, m) =
     MaxCutStep(u, v, a, s, os, val, mrg, dw, nts, tris, c, p, m, -1, :strong)
-MaxCutStep(u, v, a, s, os, val, mrg, dw, nts, tris, c, p, m, sc) =
+MaxCutStep(u, v, a, s, os, val, mrg, dw, nts, @nospecialize(tris), c, p, m, sc) =
     MaxCutStep(u, v, a, s, os, val, mrg, dw, nts, tris, c, p, m, sc, :strong)
 
 """
@@ -289,8 +389,20 @@ struct DominanceCertificate
     _map::Union{Nothing,DomainGaugeMap}
     perturbed::Bool
     max_perturbation::_Exact
+    function DominanceCertificate(
+        generation::Generation,
+        _scope_checkpoint::Checkpoint,
+        @nospecialize(assumptions::Tuple),
+        @nospecialize(steps::Tuple),
+        _source::_Snapshot,
+        _map::Union{Nothing,DomainGaugeMap},
+        perturbed::Bool,
+        max_perturbation::_Exact,
+    )
+        return new(generation, _scope_checkpoint, assumptions, steps, _source, _map, perturbed, max_perturbation)
+    end
 end
-DominanceCertificate(g, cp, a, s, src::_Snapshot, map=nothing) =
+DominanceCertificate(g, cp, @nospecialize(a), @nospecialize(s), src::_Snapshot, map=nothing) =
     DominanceCertificate(g, cp, a, s, src, map, src.perturbed, src.max_perturbation)
 generation(c::DominanceCertificate) = c.generation
 
@@ -2618,7 +2730,6 @@ function _roof_scc_relation_witness(
         return (nothing, :not_strict, :roof_scc_pair, total_visits, 1, exact_work)
     g_u = map === nothing ? 1 : map.gauge[u]
     g_v = map === nothing ? 1 : map.gauge[v]
-    flow_edges = _extract_flow_edges(net)
     L_roof = C_base + total_flow
     c_val = _mapped_constant(ws, map)
 
@@ -2639,6 +2750,7 @@ function _roof_scc_relation_witness(
                 if sign === nothing || σ == Int(sign)
                     B_cycle = _scc_cycle_bottleneck(net, scc_id_0, cid_0, K_0, a, b_0, _Exact(0))
                     if B_cycle > 0
+                        flow_edges = _extract_flow_edges(net)
                         wit = _RoofSCCPairWitness(
                             deepcopy(L_roof), deepcopy(total_flow), flow_edges,
                             deepcopy(L_roof), (), Tuple(K_0),
@@ -2705,6 +2817,7 @@ function _roof_scc_relation_witness(
         B_cycle = _scc_cycle_bottleneck(net, scc_id_d, cid_d, K_d, a, b_d, Δ)
         margin = B_cycle - Δ
         if margin > 0
+            flow_edges = _extract_flow_edges(net)
             wit = _RoofSCCPairWitness(
                 deepcopy(L_roof), deepcopy(total_flow), flow_edges,
                 deepcopy(U_exact), Tuple(w_vec), Tuple(K_d),
@@ -3677,7 +3790,7 @@ function _extract_roof_scc_specs(
                 )
                 ver_w += scc_wd
                 ok_sccd || return (false, scc_reasond, specs, ver_w, ex_w)
-                w_tuple = Tuple(w_vec)
+                w_tuple = nothing
                 cache_d = Dict{Tuple{Int,Int,Bool},Dict{Int,_Exact}}()
                 tuples_d = Dict{Int,Tuple{Vararg{Int}}}()
                 for K_d in sccs_d
@@ -3710,6 +3823,7 @@ function _extract_roof_scc_specs(
                         r_b === :ok || return (false, r_b, specs, ver_w, ex_w)
                         margin = B_cycle - Δ
                         if margin > 0
+                            w_tuple === nothing && (w_tuple = Tuple(w_vec))
                             push!(specs, (u, rep, orig_σ, margin, U_exact, w_tuple, get!(() -> Tuple(sccs_d[cid_u]), tuples_d, cid_u)))
                         end
                     end
@@ -3730,7 +3844,7 @@ function _commit_roof_scc_specs!(
     specs::Vector{_RoofSCCSpec},
     L_roof::_Exact,
     total_flow::_Exact,
-    flow_edges::Tuple{Vararg{Tuple{Int,Int,_Exact}}};
+    @nospecialize(flow_edges::Tuple{Vararg{Tuple{Int,Int,_Exact}}});
     max_fill::Int=typemax(Int),
     max_deductions::Int=typemax(Int),
     charge_candidate_work::Bool=false,
@@ -3794,7 +3908,8 @@ function _commit_roof_scc_specs!(
         acc
     end
     isempty(accepted_specs) && return (true, :ok, RelationStep[], Tuple{Int,Int,Int}[], 0, 0, fill_skipped, ded_truncated)
-    batch_contractions = Tuple((u, rep, orig_σ) for (u, rep, orig_σ, _, _, _, _) in accepted_specs)
+    batch_vec = Tuple{Int,Int,Int}[(u, rep, orig_σ) for (u, rep, orig_σ, _, _, _, _) in accepted_specs]
+    batch_contractions = Tuple(batch_vec)
     scc_steps = Vector{RelationStep}(undef, length(accepted_specs))
     batch_cp = checkpoint(ws)
     saved_star_b = st.star_hint
@@ -3841,7 +3956,7 @@ function _commit_roof_scc_specs!(
             return (false, rep_apply.stop_reason, RelationStep[], Tuple{Int,Int,Int}[], mat_visits, cand_work, fill_skipped, ded_truncated)
         end
     end
-    return (true, :ok, scc_steps, collect(Tuple{Int,Int,Int}, batch_contractions), mat_visits, cand_work, fill_skipped, ded_truncated)
+    return (true, :ok, scc_steps, batch_vec, mat_visits, cand_work, fill_skipped, ded_truncated)
 end
 
 function _roof_duality_pass(
@@ -3890,7 +4005,6 @@ function _roof_duality_pass(
         )
     end
     total_visits += ver_work
-    flow_edges = _extract_flow_edges(net)
     L_roof = C_base + total_flow
     obj_bound = _Exact(s.scale) * direction * L_roof
     low_orig = s.domain === QT.BoolDomain ? 0 : -1
@@ -3905,6 +4019,7 @@ function _roof_duality_pass(
             (value_filter === nothing || orig_val == value_filter) && push!(batch_pairs, u => orig_val)
         end
     end
+    flow_edges = isempty(batch_pairs) ? () : _extract_flow_edges(net)
     stop = isempty(batch_pairs) ? (value_filter === nothing ? :no_persistency : :not_strict) : :proved
     return (
         batch_pairs, flow_edges, L_roof, obj_bound, total_flow,
@@ -3915,7 +4030,7 @@ end
 function _commit_roof_duality_pass!(
     ws::Workspace,
     batch_pairs::Vector{Pair{Int,Int}},
-    flow_edges::Tuple{Vararg{Tuple{Int,Int,_Exact}}},
+    @nospecialize(flow_edges::Tuple{Vararg{Tuple{Int,Int,_Exact}}}),
     L_roof::_Exact,
     total_flow::_Exact,
     map::Union{Nothing,DomainGaugeMap},
@@ -4004,7 +4119,7 @@ function _commit_roof_duality_pass!(
             scc_net = net2
             scc_L = C_base2 + tf2
             scc_tf = tf2
-            scc_fe = _extract_flow_edges(net2)
+            scc_fe = ()
             scc_RS = RS2
             scc_RT = RT2
         end
@@ -4019,6 +4134,7 @@ function _commit_roof_duality_pass!(
         extra_ex += ex_sp
         ok_sp || return abort_pass(r_sp)
         if !isempty(specs)
+            isempty(scc_fe) && (scc_fe = _extract_flow_edges(scc_net))
             rem_w_commit = max_work - mat_visits - extra_gw - extra_fw - extra_vw
             ok_cm, r_cm, scc_steps, c_orig, cm_visits, _, f_skip, _ = _commit_roof_scc_specs!(
                 ws, specs, scc_L, scc_tf, scc_fe;
@@ -4037,7 +4153,7 @@ end
 function _build_roof_certificate(
     ws::Workspace,
     batch_pairs::Vector{Pair{Int,Int}},
-    flow_edges::Tuple{Vararg{Tuple{Int,Int,_Exact}}},
+    @nospecialize(flow_edges::Tuple{Vararg{Tuple{Int,Int,_Exact}}}),
     L_roof::_Exact,
     total_flow::_Exact,
     map::Union{Nothing,DomainGaugeMap},
@@ -5063,7 +5179,7 @@ function _verify_relation_step(
         wit = step.witness
         wit isa _RoofSCCPairWitness || return (false, :invalid_witness, cost)
         m = length(wit.batch_contractions)
-        (1 <= wit.batch_index <= m && wit.batch_contractions[wit.batch_index] == (u, v, step.orig_sign)) ||
+        (1 <= wit.batch_index <= m && _entry_at(wit.batch_contractions, wit.batch_index) == (u, v, step.orig_sign)) ||
             return (false, :invalid_step, cost)
         if wit.batch_index == 1
             step_idx + m - 1 <= length(all_steps) || return (false, :invalid_step, cost)
@@ -5078,21 +5194,23 @@ function _verify_relation_step(
                  s_r.witness isa _RoofSCCPairWitness) ||
                     return (false, :invalid_step, cost)
                 w_r = s_r.witness::_RoofSCCPairWitness
+                bc_r = _entry_at(wit.batch_contractions, r)::Tuple{Int,Int,Int}
                 (w_r.batch_index == r &&
-                 w_r.batch_contractions == wit.batch_contractions &&
+                 _tuple_equal(w_r.batch_contractions, wit.batch_contractions) &&
                  w_r.roof_lower == wit.roof_lower &&
                  w_r.max_flow == wit.max_flow &&
-                 w_r.flow_edges == wit.flow_edges &&
-                 wit.batch_contractions[r] == (s_r.eliminated, s_r.representative, s_r.orig_sign)) ||
+                 _tuple_equal(w_r.flow_edges, wit.flow_edges) &&
+                 bc_r == (s_r.eliminated, s_r.representative, s_r.orig_sign)) ||
                     return (false, :invalid_step, cost)
-                u_r, v_r, orig_σ_r = wit.batch_contractions[r]
+                u_r, v_r, orig_σ_r = bc_r
                 (1 <= u_r <= p.n && 1 <= v_r <= p.n && u_r != v_r &&
                  p.active[u_r] && p.active[v_r] && orig_σ_r in (-1, 1) && !(u_r in elim_set)) ||
                     return (false, :invalid_step, cost)
                 push!(elim_set, u_r)
             end
-            for (i, (_, v_r, _)) in enumerate(wit.batch_contractions)
+            for i in 1:m
                 _poll_expired(i, deadline) && return (false, :deadline, cost)
+                _, v_r, _ = _entry_at(wit.batch_contractions, i)::Tuple{Int,Int,Int}
                 !(v_r in elim_set) || return (false, :invalid_step, cost)
             end
             built = _build_poly_implication_network(p, deadline)
@@ -5115,6 +5233,7 @@ function _verify_relation_step(
             closed_0 = Dict{Int,Bool}()
             tuples_v = Dict{Tuple{_Exact,Int},Tuple{Vararg{Int}}}()
             path_cache = Dict{Tuple{Int,Int,_Exact,Bool},Dict{Int,_Exact}}()
+            verified_wits = IdDict{Any,_Exact}()
             function batch_bottleneck(scc_id, sccs, cid, a, b, min_cap)
                 for rev in (false, true)
                     haskey(path_cache, (cid, b, min_cap, rev)) && continue
@@ -5131,7 +5250,7 @@ function _verify_relation_step(
                 _expired(deadline) && return (false, :deadline, cost)
                 s_r = all_steps[step_idx + r - 1]::RelationStep
                 w_r = s_r.witness::_RoofSCCPairWitness
-                u_r, v_r, orig_σ_r = wit.batch_contractions[r]
+                u_r, v_r, orig_σ_r = _entry_at(wit.batch_contractions, r)::Tuple{Int,Int,Int}
                 a_r = 2 * u_r - 1
                 b_r = orig_σ_r == 1 ? (2 * v_r - 1) : (2 * v_r)
                 (in_half[a_r] && in_half[b_r]) || return (false, :invalid_bound, cost)
@@ -5145,20 +5264,29 @@ function _verify_relation_step(
                         closed === nothing && return (false, :deadline, cost)
                         closed_0[cid_0] = closed
                     end
-                    (w_r.scc_literals == get!(() -> Tuple(K_0), tuples_v, (_Exact(0), cid_0)) && closed_0[cid_0]) ||
+                    (_tuple_equal(w_r.scc_literals, get!(() -> Tuple(K_0), tuples_v, (_Exact(0), cid_0))) && closed_0[cid_0]) ||
                         return (false, :invalid_bound, cost)
                     r_v, B_cycle = batch_bottleneck(scc_id_0, sccs_0, cid_0, a_r, b_r, _Exact(0))
                     r_v === :ok || return (false, r_v, cost)
                     (B_cycle > 0 && s_r.lower == B_cycle && s_r.upper == B_cycle) ||
                         return (false, :invalid_bound, cost)
                 else
-                    ok_w, w_reason, U_exact = _verify_poly_witness_state(
-                        p, w_r.witness_state, assumptions_prefix, prefix_steps, deadline,
-                    )
-                    ok_w || return (false, w_reason, cost)
+                    ws_r = w_r.witness_state
+                    U_exact = if haskey(verified_wits, ws_r)
+                        verified_wits[ws_r]
+                    else
+                        ok_w, w_reason, u_val = _verify_poly_witness_state(
+                            p, ws_r, assumptions_prefix, prefix_steps, deadline,
+                        )
+                        ok_w || return (false, w_reason, cost)
+                        verified_wits[ws_r] = u_val
+                        u_val
+                    end
                     w_r.witness_upper == U_exact || return (false, :invalid_witness, cost)
-                    s_u_w = is_bool ? (2 * w_r.witness_state[u_r] - 1) : w_r.witness_state[u_r]
-                    s_v_w = is_bool ? (2 * w_r.witness_state[v_r] - 1) : w_r.witness_state[v_r]
+                    wu_val = _entry_at(ws_r, u_r)::Int
+                    wv_val = _entry_at(ws_r, v_r)::Int
+                    s_u_w = is_bool ? (2 * wu_val - 1) : wu_val
+                    s_v_w = is_bool ? (2 * wv_val - 1) : wv_val
                     s_u_w == orig_σ_r * s_v_w || return (false, :invalid_witness, cost)
                     Δ = U_exact - wit.roof_lower
                     Δ >= 0 || return (false, :invalid_bound, cost)
@@ -5175,7 +5303,7 @@ function _verify_relation_step(
                     cid_d = scc_id_d[a_r]
                     (cid_d > 0 && scc_id_d[b_r] == cid_d) || return (false, :invalid_bound, cost)
                     K_d = sccs_d[cid_d]
-                    w_r.scc_literals == get!(() -> Tuple(K_d), tuples_v, (Δ, cid_d)) || return (false, :invalid_bound, cost)
+                    _tuple_equal(w_r.scc_literals, get!(() -> Tuple(K_d), tuples_v, (Δ, cid_d))) || return (false, :invalid_bound, cost)
                     r_v, B_cycle = batch_bottleneck(scc_id_d, sccs_d, cid_d, a_r, b_r, Δ)
                     r_v === :ok || return (false, r_v, cost)
                     margin = B_cycle - Δ
@@ -5190,10 +5318,10 @@ function _verify_relation_step(
              prev.method === :roof_scc_pair &&
              prev.witness isa _RoofSCCPairWitness &&
              prev.witness.batch_index == wit.batch_index - 1 &&
-             prev.witness.batch_contractions == wit.batch_contractions &&
+             _tuple_equal(prev.witness.batch_contractions, wit.batch_contractions) &&
              prev.witness.roof_lower == wit.roof_lower &&
              prev.witness.max_flow == wit.max_flow &&
-             prev.witness.flow_edges == wit.flow_edges &&
+             _tuple_equal(prev.witness.flow_edges, wit.flow_edges) &&
              prev.scope_length == step.scope_length) ||
                 return (false, :invalid_step, cost)
         end
@@ -5641,7 +5769,7 @@ function _verify_probing_step(
     w = step.witness_state
     ok_w, w_reason, U_exact = _verify_poly_witness_state(p, w, assumptions_prefix, prefix_steps, deadline)
     ok_w || return (false, w_reason, cost)
-    w[u] == step.value || return (false, :invalid_witness, cost)
+    (_entry_at(w, u)::Int) == step.value || return (false, :invalid_witness, cost)
     step.witness_upper == U_exact || return (false, :invalid_witness, cost)
     p_trial = deepcopy(p)
     _poly_fix!(p_trial, u, step.probed_value)
@@ -5687,7 +5815,7 @@ function _verify_roof_duality_step(
     _expired(deadline) && return (false, :deadline, cost)
     c_expected == step.constant || return (false, :invalid_constant, cost)
     m = length(step.batch_fixings)
-    (1 <= step.batch_index <= m && step.batch_fixings[step.batch_index] == (u => step.value)) ||
+    (1 <= step.batch_index <= m && _entry_at(step.batch_fixings, step.batch_index) == (u => step.value)) ||
         return (false, :invalid_step, cost)
     if step.batch_index == 1
         step_idx + m - 1 <= length(all_steps) || return (false, :invalid_step, cost)
@@ -5695,15 +5823,16 @@ function _verify_roof_duality_step(
             s_r = all_steps[step_idx + r - 1]
             (s_r isa RoofDualityStep &&
              s_r.batch_index == r &&
-             s_r.batch_fixings == step.batch_fixings &&
+             _tuple_equal(s_r.batch_fixings, step.batch_fixings) &&
              s_r.roof_lower == step.roof_lower &&
              s_r.max_flow == step.max_flow &&
-             s_r.flow_edges == step.flow_edges &&
+             _tuple_equal(s_r.flow_edges, step.flow_edges) &&
              s_r.scope_length == step.scope_length) ||
                 return (false, :invalid_step, cost)
         end
         seen_batch = Set{Int}()
-        for (v_idx, v_val) in step.batch_fixings
+        for r in 1:m
+            v_idx, v_val = _entry_at(step.batch_fixings, r)::Pair{Int,Int}
             (1 <= v_idx <= p.n && p.active[v_idx] && !(v_idx in seen_batch) && v_val in (low_orig, 1)) ||
                 return (false, :invalid_step, cost)
             push!(seen_batch, v_idx)
@@ -5716,7 +5845,8 @@ function _verify_roof_duality_step(
         )
         ok_flow || return (false, flow_reason, cost)
         step.roof_lower == C_base + step.max_flow || return (false, :invalid_bound, cost)
-        for (v_idx, v_val) in step.batch_fixings
+        for r in 1:m
+            v_idx, v_val = _entry_at(step.batch_fixings, r)::Pair{Int,Int}
             s_val = is_bool ? (2 * v_val - 1) : v_val
             pers_ok = s_val == 1 ? (R_S[2 * v_idx - 1] && R_T[2 * v_idx]) :
                                    (R_S[2 * v_idx] && R_T[2 * v_idx - 1])
@@ -5727,10 +5857,10 @@ function _verify_roof_duality_step(
         prev = prefix_steps[end]
         (prev isa RoofDualityStep &&
          prev.batch_index == step.batch_index - 1 &&
-         prev.batch_fixings == step.batch_fixings &&
+         _tuple_equal(prev.batch_fixings, step.batch_fixings) &&
          prev.roof_lower == step.roof_lower &&
          prev.max_flow == step.max_flow &&
-         prev.flow_edges == step.flow_edges &&
+         _tuple_equal(prev.flow_edges, step.flow_edges) &&
          prev.scope_length == step.scope_length) ||
             return (false, :invalid_step, cost)
     end
@@ -5763,7 +5893,7 @@ function _verify_submodular_cut_step(
     _expired(deadline) && return (false, :deadline, cost)
     c_expected == step.constant || return (false, :invalid_constant, cost)
     m = length(step.batch_fixings)
-    (1 <= step.batch_index <= m && step.batch_fixings[step.batch_index] == (u => step.value)) ||
+    (1 <= step.batch_index <= m && _entry_at(step.batch_fixings, step.batch_index) == (u => step.value)) ||
         return (false, :invalid_step, cost)
     if step.batch_index == 1
         step_idx + m - 1 <= length(all_steps) || return (false, :invalid_step, cost)
@@ -5771,16 +5901,16 @@ function _verify_submodular_cut_step(
             s_r = all_steps[step_idx + r - 1]
             (s_r isa SubmodularCutStep &&
              s_r.batch_index == r &&
-             s_r.component_variables == step.component_variables &&
-             s_r.gauge == step.gauge &&
+             _tuple_equal(s_r.component_variables, step.component_variables) &&
+             _tuple_equal(s_r.gauge, step.gauge) &&
              s_r.component_opt == step.component_opt &&
              s_r.max_flow == step.max_flow &&
-             s_r.flow_edges == step.flow_edges &&
-             s_r.batch_fixings == step.batch_fixings &&
+             _tuple_equal(s_r.flow_edges, step.flow_edges) &&
+             _tuple_equal(s_r.batch_fixings, step.batch_fixings) &&
              s_r.scope_length == step.scope_length &&
              s_r.method === :exact &&
              s_r.persistency in (:strong, :weak) &&
-             step.batch_fixings[r] == (s_r.variable => s_r.value)) ||
+             _entry_at(step.batch_fixings, r) == (s_r.variable => s_r.value)) ||
                 return (false, :invalid_step, cost)
         end
         ok_net, net_reason, net, C_comp, _ = _build_poly_submodular_cut_network(
@@ -5788,9 +5918,14 @@ function _verify_submodular_cut_step(
         )
         ok_net || return (false, net_reason, cost)
         k = length(step.component_variables)
-        local_idx = Dict{Int,Int}(step.component_variables[a] => a for a in 1:k)
+        local_idx = Dict{Int,Int}()
+        sizehint!(local_idx, k)
+        for a in 1:k
+            local_idx[_entry_at(step.component_variables, a)::Int] = a
+        end
         seen_batch = Set{Int}()
-        for (v_idx, v_val) in step.batch_fixings
+        for r in 1:m
+            v_idx, v_val = _entry_at(step.batch_fixings, r)::Pair{Int,Int}
             (haskey(local_idx, v_idx) && !(v_idx in seen_batch) && v_val in (low_orig, 1)) ||
                 return (false, :invalid_step, cost)
             push!(seen_batch, v_idx)
@@ -5805,10 +5940,10 @@ function _verify_submodular_cut_step(
         has_weak = false
         for r in 1:m
             s_r = all_steps[step_idx + r - 1]::SubmodularCutStep
-            v_idx, v_val = step.batch_fixings[r]
+            v_idx, v_val = _entry_at(step.batch_fixings, r)::Pair{Int,Int}
             a = local_idx[v_idx]
             s_val = is_bool ? (2 * v_val - 1) : v_val
-            s_prime = step.gauge[a] * s_val
+            s_prime = (_entry_at(step.gauge, a)::Int) * s_val
             if R_S[a]
                 (s_prime == 1 && s_r.persistency === :strong) || return (false, :invalid_bound, cost)
             elseif R_T[a]
@@ -5825,10 +5960,10 @@ function _verify_submodular_cut_step(
                 in_S = falses(k + 2)
                 in_S[k + 1] = true
                 for r in 1:m
-                    v_idx, v_val = step.batch_fixings[r]
+                    v_idx, v_val = _entry_at(step.batch_fixings, r)::Pair{Int,Int}
                     a = local_idx[v_idx]
                     s_val = is_bool ? (2 * v_val - 1) : v_val
-                    step.gauge[a] * s_val == 1 && (in_S[a] = true)
+                    (_entry_at(step.gauge, a)::Int) * s_val == 1 && (in_S[a] = true)
                 end
                 _cut_capacity(net, in_S) == step.max_flow || return (false, :invalid_bound, cost)
             else
@@ -5842,12 +5977,12 @@ function _verify_submodular_cut_step(
         prev = prefix_steps[end]
         (prev isa SubmodularCutStep &&
          prev.batch_index == step.batch_index - 1 &&
-         prev.component_variables == step.component_variables &&
-         prev.gauge == step.gauge &&
+         _tuple_equal(prev.component_variables, step.component_variables) &&
+         _tuple_equal(prev.gauge, step.gauge) &&
          prev.component_opt == step.component_opt &&
          prev.max_flow == step.max_flow &&
-         prev.flow_edges == step.flow_edges &&
-         prev.batch_fixings == step.batch_fixings &&
+         _tuple_equal(prev.flow_edges, step.flow_edges) &&
+         _tuple_equal(prev.batch_fixings, step.batch_fixings) &&
          prev.scope_length == step.scope_length) ||
             return (false, :invalid_step, cost)
     end

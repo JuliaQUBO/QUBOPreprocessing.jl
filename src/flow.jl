@@ -227,7 +227,7 @@ end
 
 function _verify_flow_and_reachability!(
     net::_FlowNetwork,
-    flow_edges::Tuple{Vararg{Tuple{Int,Int,_Exact}}},
+    @nospecialize(flow_edges::Tuple{Vararg{Tuple{Int,Int,_Exact}}}),
     claimed_max_flow::_Exact,
     deadline=nothing,
 )
@@ -235,7 +235,9 @@ function _verify_flow_and_reachability!(
     visits = 0
     net_out = zeros(_Exact, net.n_verts)
     prev_ab = (0, 0)
-    for (a, b, f_ab) in flow_edges
+    n_flow = length(flow_edges)
+    for k in 1:n_flow
+        a, b, f_ab = _entry_at(flow_edges, k)::Tuple{Int,Int,_Exact}
         _expired(deadline) && return (false, :deadline, visits, falses(0), falses(0))
         visits += 1
         (1 <= a <= net.n_verts && 1 <= b <= net.n_verts && a != b) ||
@@ -985,12 +987,16 @@ function _build_poly_submodular_cut_network(
     T_node = k + 2
     net = _FlowNetwork(k + 2, S_node, T_node)
     local_idx = Dict{Int,Int}()
+    sizehint!(local_idx, k)
+    prev_u = 0
     for a in 1:k
-        u = comp_indices[a]
-        (1 <= u <= p.n && p.active[u] && gauge[a] in (-1, 1)) ||
+        u = _entry_at(comp_indices, a)::Int
+        g_a = _entry_at(gauge, a)::Int
+        (1 <= u <= p.n && p.active[u] && g_a in (-1, 1)) ||
             return (false, :invalid_step, nothing, _Exact(0), 0)
-        (a > 1 && comp_indices[a - 1] >= u) &&
+        (a > 1 && prev_u >= u) &&
             return (false, :invalid_step, nothing, _Exact(0), 0)
+        prev_u = u
         local_idx[u] = a
     end
     C_comp = _Exact(0)
@@ -998,8 +1004,8 @@ function _build_poly_submodular_cut_network(
     for a in 1:k
         _expired(deadline) && return (false, :deadline, nothing, _Exact(0), visits)
         visits += 1
-        u = comp_indices[a]
-        g_a = gauge[a]
+        u = _entry_at(comp_indices, a)::Int
+        g_a = _entry_at(gauge, a)::Int
         h_prime = g_a * direction * p.h_spin[u]
         if !iszero(h_prime)
             ah = abs(h_prime)
@@ -1018,7 +1024,8 @@ function _build_poly_submodular_cut_network(
             b > 0 || return (false, :boundary_coupled, nothing, _Exact(0), visits)
             u < v || continue
             J_uv_raw = is_bool ? (q // 4) : q
-            J_prime = g_a * gauge[b] * direction * J_uv_raw
+            g_b = _entry_at(gauge, b)::Int
+            J_prime = g_a * g_b * direction * J_uv_raw
             J_prime <= 0 || return (false, :frustrated_cycle, nothing, _Exact(0), visits)
             aJ = abs(J_prime)
             C_comp -= aJ

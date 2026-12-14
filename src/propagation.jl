@@ -3245,6 +3245,10 @@ end
                 else
                     a_small, b_large, tot_a_hi, tot_b_lo = if 2 * length(numeric.adjacency[elim]) < length(numeric.adjacency[rep])
                         (elim, rep, tot_e_hi, tot_r_lo)
+                    elseif 2 * length(numeric.adjacency[rep]) < length(numeric.adjacency[elim])
+                        (rep, elim, tot_r_hi, tot_e_lo)
+                    elseif _has_adj_pos(st.adj_pos, rep) && !_has_adj_pos(st.adj_pos, elim)
+                        (elim, rep, tot_e_hi, tot_r_lo)
                     else
                         (rep, elim, tot_r_hi, tot_e_lo)
                     end
@@ -3616,7 +3620,6 @@ function contract_relations!(
             end
             edges += vw
             L_roof = C_base + tf
-            flow_edges = _extract_flow_edges(net)
             all_active = Int[i for i in 1:length(s.labels) if st.fixed[i] == 2]
             ok_ext, r_ext, specs, vw_ext, ex_ext = _extract_roof_scc_specs(
                 ws, all_active, net, L_roof, R_S, R_T;
@@ -3629,6 +3632,7 @@ function contract_relations!(
             exact += ex_ext
             ok_ext || return finish(r_ext)
             if !isempty(specs)
+                flow_edges = _extract_flow_edges(net)
                 rem_ded = Int(max_deductions) - deductions
                 ok_com, r_com, _, contr_list, mv_scc, cw_scc, _, ded_trunc = _commit_roof_scc_specs!(
                     ws, specs, L_roof, tf, flow_edges;

@@ -265,3 +265,47 @@ end
         end
     end
 end
+
+@testset "lazy adj_pos initialization, regrid synchronization, and rollback" begin
+    QP = QUBOPreprocessing
+    # 1. Workspace construction must not eagerly populate per-vertex adj_pos dictionaries.
+    L = [0.0, 0.0, 0.0, 0.0]
+    Q = [0.0 -4.0  0.5  0.0;
+         0.0  0.0 -1.0  0.25;
+         0.0  0.0  0.0 -1.5;
+         0.0  0.0  0.0  0.0]
+    ws = Workspace(construction_fixture(L, Q; kind=:dict, domain=:spin); rules=:mixed)
+    st = ws._state
+    @test !any(i -> QP._has_adj_pos(st.adj_pos, i), 1:4)
+
+    # 2. Regridding (Int128 -> BigInt) before accessing adj_pos keeps the lazy view synced.
+    ws_rg = Workspace(construction_fixture([0.0, 0.0, 0.0], [0.0 1.0 0.5; 0.0 0.0 1.0; 0.0 0.0 0.0]; kind=:dict, domain=:spin); rules=:mixed)
+    @test ws_rg._state.numeric isa QP._IntegerState{Int128}
+    @test !any(i -> QP._has_adj_pos(ws_rg._state.adj_pos, i), 1:3)
+    ws_rg._state.numeric = QP._regrid(ws_rg._state, BigInt, ws_rg._state.shift + 2)
+    @test ws_rg._state.numeric isa QP._IntegerState{BigInt}
+    @test ws_rg._state.adj_pos.adjacency === ws_rg._state.numeric.adjacency
+    for i in 1:3, (j, pos) in ws_rg._state.adj_pos[i]
+        @test ws_rg._state.adjacency[i][pos].first == j
+    end
+
+    # 3. Structural contraction and rollback preserve exact adjacency/adj_pos consistency.
+    cp = checkpoint(ws)
+    st_copy = deepcopy(ws._state)
+    @test contract_relation!(ws, 1, 2).stop_reason === :applied
+    for i in 1:4
+        if ws._state.fixed[i] == 2
+            for (pos, (j, _)) in enumerate(ws._state.adjacency[i])
+                @test ws._state.adj_pos[i][j] == pos
+            end
+        end
+    end
+    rollback!(ws, cp)
+    for i in 1:4
+        @test length(ws._state.adj_pos[i]) == length(ws._state.adjacency[i])
+        for (pos, (j, _)) in enumerate(ws._state.adjacency[i])
+            @test ws._state.adj_pos[i][j] == pos
+        end
+    end
+    @test ws._state.adj_pos == st_copy.adj_pos
+end

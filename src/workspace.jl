@@ -7,7 +7,7 @@ function _label_index_dict(@nospecialize(labels::Tuple))
     d = Dict{Any,Int}()
     sizehint!(d, n)
     for i in 1:n
-        d[labels[i]] = i
+        d[_entry_at(labels, i)] = i
     end
     return d
 end
@@ -141,7 +141,6 @@ function _incremental_integer(s::_Snapshot, rules::Symbol, degrees::Vector{Int},
         fields[i] = cv(v)
     end
     adjacency = [Vector{Pair{Int,I}}(undef, degrees[i]) for i in 1:n]
-    adj_pos = [Dict{Int,Int}() for _ in 1:n]
     cursors = ones(Int, n)
     csum = zeros(I, n)
     neg = zeros(I, n)
@@ -150,20 +149,29 @@ function _incremental_integer(s::_Snapshot, rules::Symbol, degrees::Vector{Int},
     _foreach_quadratic_term(s.quadratic) do i, j, v
         iszero(v) && return nothing
         q = cv(v)
-        for (a,b) in ((i,j),(j,i))
-            k = cursors[a]
-            adjacency[a][k] = b=>q
-            adj_pos[a][b] = k
-            cursors[a] = k + 1
-            csum[a] += q
+        @inbounds begin
+            ki = cursors[i]
+            adjacency[i][ki] = j => q
+            cursors[i] = ki + 1
+            csum[i] += q
             if q < 0
-                neg[a] += q
+                neg[i] += q
             else
-                pos[a] += q
+                pos[i] += q
             end
+            kj = cursors[j]
+            adjacency[j][kj] = i => q
+            cursors[j] = kj + 1
+            csum[j] += q
+            if q < 0
+                neg[j] += q
+            else
+                pos[j] += q
+            end
+            quad_sum[] += q
         end
-        quad_sum[] += q
     end
+    adj_pos = _LazyAdjPos(fill!(Vector{Union{Nothing,Dict{Int,Int}}}(undef, n), nothing), adjacency)
     is_bool = s.domain === QT.BoolDomain
     constant = cv(s.offset)
     dual_fields = [is_bool ? div(2*fields[i] + csum[i], 4) :
@@ -929,19 +937,20 @@ function _rollback_integer!(ws::Workspace, st::_Incremental, numeric::_IntegerSt
         elseif undo isa _UndoReduction
             for r in length(undo.adj_edits):-1:1
                 op, a, pos, old_pair = undo.adj_edits[r]
+                has_pos = _has_adj_pos(st.adj_pos, a)
                 if op === :pop
                     popped = pop!(numeric.adjacency[a])
-                    delete!(st.adj_pos[a], popped.first)
+                    has_pos && delete!(st.adj_pos[a], popped.first)
                 elseif op === :swap_remove
                     if pos <= length(numeric.adjacency[a])
                         moved_pair = numeric.adjacency[a][pos]
                         push!(numeric.adjacency[a], moved_pair)
-                        st.adj_pos[a][moved_pair.first] = length(numeric.adjacency[a])
+                        has_pos && (st.adj_pos[a][moved_pair.first] = length(numeric.adjacency[a]))
                         numeric.adjacency[a][pos] = old_pair
                     else
                         push!(numeric.adjacency[a], old_pair)
                     end
-                    st.adj_pos[a][old_pair.first] = pos
+                    has_pos && (st.adj_pos[a][old_pair.first] = pos)
                 else
                     numeric.adjacency[a][pos] = old_pair
                 end
@@ -1136,10 +1145,10 @@ struct ConditionedExport{T}
     generation::Generation
     status::Symbol
     certificate::_ConditionedCertNT
-    _fixed::Tuple
-    _free::Tuple
-    _linear::Tuple
-    _quadratic::Tuple
+    _fixed::Vector{Int8}
+    _free::Vector{Int}
+    _linear::Vector{T}
+    _quadratic::Vector{Tuple{Int,Int,T}}
     _constant::T
     _scale::T
     _map::Union{Nothing,DomainGaugeMap}
@@ -1178,16 +1187,22 @@ function Base.deepcopy_internal(r::ConditionedExport{T}, dict::IdDict) where T
         r.generation,
         r.status,
         cert_copy,
-        _deepcopy_tuple(r._fixed, dict),
-        _deepcopy_tuple(r._free, dict),
-        _deepcopy_tuple(r._linear, dict),
-        _deepcopy_tuple(r._quadratic, dict),
+        copy(r._fixed),
+        copy(r._free),
+        T === Float64 ? copy(r._linear) : Base.deepcopy_internal(r._linear, dict),
+        T === Float64 ? copy(r._quadratic) : Base.deepcopy_internal(r._quadratic, dict),
         Base.deepcopy_internal(r._constant, dict),
         Base.deepcopy_internal(r._scale, dict),
         Base.deepcopy_internal(r._map, dict),
     )
 end
 
+function _fill_index_map!(map::Vector{Int}, free::Vector{Int})
+    @inbounds for j in eachindex(free)
+        map[free[j]] = j
+    end
+    return map
+end
 function _fill_index_map!(map::Vector{Int}, @nospecialize(free::Tuple))
     for j in 1:length(free)
         map[_entry_at(free, j)::Int] = j
@@ -1303,6 +1318,129 @@ function _integer_normalization_factor(ws::Workspace, free::Vector{Int}, map)
     return iszero(G) ? one(_Exact) : G // D
 end
 
+function _fill_conditioned_export!(
+    ws::Workspace,
+    st::_Incremental,
+    numeric::_IntegerState{I},
+    ::Type{T},
+    free::Vector{Int},
+    idxmap::Vector{Int},
+    owned_map::Union{Nothing,DomainGaugeMap},
+    rounding::Symbol,
+    normalization::Symbol,
+    factor::_Exact,
+) where {I<:Integer,T}
+    n_free = length(free)
+    lin_vec = Vector{T}(undef, n_free)
+    quad_vec = Tuple{Int,Int,T}[]
+    sizehint!(quad_vec, st.active_edges)
+    rounding_error = zero(_Exact)
+    fast_float = T === Float64 && normalization === :none
+    is_bool = ws._snapshot.domain === QT.BoolDomain
+    shift = numeric.shift
+    if fast_float && owned_map === nothing
+        @inbounds for idx_f in 1:n_free
+            i = free[idx_f]
+            ok, v = _try_exact_dyadic_float64(numeric.fields[i], shift)
+            if ok
+                lin_vec[idx_f] = v
+            else
+                q = _physical(st, numeric.fields[i])
+                v = _transport(Float64, q; rounding, ws, kind=:linear, i)
+                lin_vec[idx_f] = v
+                rounding === :nearest && (rounding_error = max(rounding_error, abs(_to_exact(v) - q)))
+            end
+        end
+    elseif fast_float && owned_map !== nothing && (owned_map.target_domain === :spin || owned_map._identity_gauge)
+        target_spin = owned_map.target_domain === :spin
+        src_fields = target_spin ? (is_bool ? numeric.dual_fields : numeric.fields) :
+                                   (is_bool ? numeric.fields : numeric.dual_fields)
+        gauge = owned_map.gauge
+        @inbounds for idx_f in 1:n_free
+            i = free[idx_f]
+            ok, v = _try_exact_dyadic_float64(src_fields[i], shift)
+            if ok
+                g_i = target_spin ? (_entry_at(gauge, i)::Int) : 1
+                lin_vec[idx_f] = (g_i < 0 && !iszero(v)) ? -v : v
+            else
+                q = _mapped_field(ws, i, owned_map)
+                v = _transport(Float64, q; rounding, ws, kind=:linear, i)
+                lin_vec[idx_f] = v
+                rounding === :nearest && (rounding_error = max(rounding_error, abs(_to_exact(v) - q)))
+            end
+        end
+    else
+        for (idx_f, i) in enumerate(free)
+            q = _mapped_field(ws, i, owned_map)
+            normalization === :integer && (q /= factor)
+            v = _transport(T, q; rounding, ws, kind=:linear, i)
+            lin_vec[idx_f] = v
+            rounding === :nearest && (rounding_error = max(rounding_error, abs(_to_exact(v) - q)))
+        end
+    end
+    if fast_float && owned_map === nothing
+        @inbounds for i in free
+            ii = idxmap[i]
+            for (j, raw_q) in numeric.adjacency[i]
+                if i < j && st.fixed[j] == 2
+                    ok, v = _try_exact_dyadic_float64(raw_q, shift)
+                    if ok
+                        push!(quad_vec, (ii, idxmap[j], v))
+                    else
+                        q = _physical(st, raw_q)
+                        v = _transport(Float64, q; rounding, ws, kind=:quadratic, i, j)
+                        push!(quad_vec, (ii, idxmap[j], v))
+                        rounding === :nearest && (rounding_error = max(rounding_error, abs(_to_exact(v) - q)))
+                    end
+                end
+            end
+        end
+    elseif fast_float && owned_map !== nothing
+        target_spin = owned_map.target_domain === :spin
+        q_den_shift = if target_spin
+            is_bool ? Base.Checked.checked_add(shift, 2) : shift
+        else
+            is_bool ? shift : (shift - 2)
+        end
+        gauge = owned_map.gauge
+        @inbounds for i in free
+            ii = idxmap[i]
+            g_i = _entry_at(gauge, i)::Int
+            for (j, raw_q) in numeric.adjacency[i]
+                if i < j && st.fixed[j] == 2
+                    ok, v = _try_exact_dyadic_float64(raw_q, q_den_shift)
+                    if ok
+                        g_j = _entry_at(gauge, j)::Int
+                        if g_i != g_j && !iszero(v)
+                            v = -v
+                        end
+                        push!(quad_vec, (ii, idxmap[j], v))
+                    else
+                        mapped_q = _mapped_coupling(ws, i, j, raw_q, owned_map)
+                        v = _transport(Float64, mapped_q; rounding, ws, kind=:quadratic, i, j)
+                        push!(quad_vec, (ii, idxmap[j], v))
+                        rounding === :nearest && (rounding_error = max(rounding_error, abs(_to_exact(v) - mapped_q)))
+                    end
+                end
+            end
+        end
+    else
+        for i in free
+            ii = idxmap[i]
+            for (j, raw_q) in numeric.adjacency[i]
+                if i < j && st.fixed[j] == 2
+                    mapped_q = _mapped_coupling(ws, i, j, raw_q, owned_map)
+                    normalization === :integer && (mapped_q /= factor)
+                    v = _transport(T, mapped_q; rounding, ws, kind=:quadratic, i, j)
+                    push!(quad_vec, (ii, idxmap[j], v))
+                    rounding === :nearest && (rounding_error = max(rounding_error, abs(_to_exact(v) - mapped_q)))
+                end
+            end
+        end
+    end
+    return lin_vec, quad_vec, rounding_error
+end
+
 function _conditioned_export(ws::Workspace, ::Type{T}; map::Union{Nothing,DomainGaugeMap}=nothing,
                              rounding::Symbol=:none, normalization::Symbol=:none) where T
     T in (Float64, _Exact) || throw(ArgumentError("supported transport: Float64 or Rational{BigInt}"))
@@ -1314,30 +1452,9 @@ function _conditioned_export(ws::Workspace, ::Type{T}; map::Union{Nothing,Domain
     free = findall(==(2), st.fixed)
     factor = normalization === :integer ? _integer_normalization_factor(ws, free, owned_map) : one(_Exact)
     idxmap = index_map(ws)
-    rounding_error = zero(_Exact)
-    lin_vec = Vector{T}(undef, length(free))
-    for (idx_f, i) in enumerate(free)
-        q = _mapped_field(ws, i, owned_map)
-        normalization === :integer && (q /= factor)
-        v = _transport(T, q; rounding, ws, kind=:linear, i)
-        lin_vec[idx_f] = v
-        rounding === :nearest && (rounding_error = max(rounding_error, abs(_to_exact(v) - q)))
-    end
-    linear = Tuple(lin_vec)
-    quad_vec = Tuple{Int,Int,T}[]
-    for i in free
-        ii = idxmap[i]
-        for (j, q) in st.adjacency[i]
-            if i < j && st.fixed[j] == 2
-                mapped_q = _mapped_coupling(ws, i, j, q, owned_map)
-                normalization === :integer && (mapped_q /= factor)
-                v = _transport(T, mapped_q; rounding, ws, kind=:quadratic, i, j)
-                push!(quad_vec, (ii, idxmap[j], v))
-                rounding === :nearest && (rounding_error = max(rounding_error, abs(_to_exact(v) - mapped_q)))
-            end
-        end
-    end
-    quadratic = Tuple(quad_vec)
+    linear, quadratic, rounding_error = _fill_conditioned_export!(
+        ws, st, st.numeric, T, free, idxmap, owned_map, rounding, normalization, factor,
+    )
     scope = _caller_scope(ws)
     proof = _export_certificate(ws,snapshot;map=owned_map)
     steps = proof === nothing ? () : proof.steps
@@ -1367,27 +1484,27 @@ function _conditioned_export(ws::Workspace, ::Type{T}; map::Union{Nothing,Domain
     ))
     return ConditionedExport{T}(snapshot, generation(ws), rounded ? :rounded : :certified,
         cert,
-        Tuple(st.fixed), Tuple(free), linear, quadratic,
+        copy(st.fixed), free, linear, quadratic,
         c_transport, scale_transport, owned_map)
 end
 
-function _build_export_linear(::Type{T}, @nospecialize(lin::Tuple)) where T
+function _build_export_linear(::Type{T}, lin::Vector{T}) where T
     n = length(lin)
     d = Dict{Int,T}()
     sizehint!(d, n)
-    for i in 1:n
-        d[i] = deepcopy(_entry_at(lin, i)::T)
+    @inbounds for i in 1:n
+        d[i] = T === Float64 ? lin[i] : deepcopy(lin[i])
     end
     return QT.DictLinearForm{T}(d)
 end
 
-function _build_export_quadratic(::Type{T}, @nospecialize(quad::Tuple)) where T
+function _build_export_quadratic(::Type{T}, quad::Vector{Tuple{Int,Int,T}}) where T
     m = length(quad)
     d = Dict{Tuple{Int,Int},T}()
     sizehint!(d, m)
-    for k in 1:m
-        item = _entry_at(quad, k)::Tuple{Int,Int,T}
-        d[(item[1], item[2])] = deepcopy(item[3])
+    @inbounds for k in 1:m
+        i, j, v = quad[k]
+        d[(i, j)] = T === Float64 ? v : deepcopy(v)
     end
     return QT.DictQuadraticForm{T}(d)
 end
@@ -1395,7 +1512,7 @@ end
 function export_model(r::ConditionedExport{T}) where T
     s = r._snapshot
     V, U = s.label_type, s.state_type
-    labels = original_variables(r)[_ints(r._free)]
+    labels = original_variables(r)[r._free]
     vm = QT.VariableMap{V}(Dict{V,Int}(v=>i for (i,v) in enumerate(labels)), labels)
     lf = _build_export_linear(T, r._linear)
     qf = _build_export_quadratic(T, r._quadratic)
@@ -1408,7 +1525,7 @@ end
 function _lift_state_impl(
     r::ConditionedExport,
     y::AbstractVector,
-    @nospecialize(free::Tuple),
+    @nospecialize(free::Union{Tuple,AbstractVector{Int}}),
     @nospecialize(steps::Tuple),
 )
     Base.require_one_based_indexing(y)

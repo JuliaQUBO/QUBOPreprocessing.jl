@@ -627,5 +627,53 @@
         # Malformed witness is rejected upfront even when has_open_cand == false:
         @test_throws ArgumentError prove_roof_duality(Workspace(m_k33; rules=:relations); contract_scc=true, witness=[1, 1])
         @test_throws ArgumentError apply_roof_duality!(Workspace(m_k33; rules=:relations); contract_scc=true, witness=[1, 1])
+
+        # 6. Regression: positive-flow residual-SCC commit & verification with a fresh
+        # large `flow_edges` tuple length (previously stalled compiling NTuple{K,...}
+        # in `_commit_roof_scc_specs!` and `_verify_flow_and_reachability!`).
+        function frustrated_triangles_with_k44(ntri::Int)
+            n_tri = 3 * ntri
+            n = n_tri + 8
+            L = Dict{Int,Float64}(i => (i <= n_tri ? 0.5 : 0.0) for i in 1:n)
+            Q = Dict{Tuple{Int,Int},Float64}()
+            for k in 0:(ntri - 1)
+                a, b, c = 3k + 1, 3k + 2, 3k + 3
+                Q[(a, b)] = 1.0
+                Q[(b, c)] = 1.0
+                Q[(a, c)] = 1.0
+            end
+            for u in (n_tri + 1):(n_tri + 4), v in (n_tri + 5):(n_tri + 8)
+                Q[(u, v)] = -2.0
+            end
+            return QT.Model{Int,Float64,Int}(L, Q; domain=:spin, sense=:min)
+        end
+        # Warm up on a small positive-flow length, then run a fresh large flow length (~1800 edges).
+        ws_warm = Workspace(frustrated_triangles_with_k44(5); rules=:mixed)
+        @test apply_roof_duality!(ws_warm; contract_scc=true).contracted_count == 7
+        @test verify_certificate(ws_warm, export_certificate(ws_warm)).valid
+
+        m_big_flow = frustrated_triangles_with_k44(200)
+        ws_bf = Workspace(m_big_flow; rules=:mixed)
+        t_bf_apply = @elapsed rep_bf = apply_roof_duality!(ws_bf; contract_scc=true)
+        @test rep_bf.stop_reason === :applied
+        @test rep_bf.fixed_count == 0
+        @test rep_bf.contracted_count == 7
+        @test t_bf_apply < 5.0
+        cert_bf = export_certificate(ws_bf)
+        @test length(cert_bf.steps) == 7
+        @test length(cert_bf.steps[1].witness.flow_edges) >= 1_500
+        @test cert_bf.steps[1].witness.flow_edges === cert_bf.steps[2].witness.flow_edges
+        t_bf_ver = @elapsed vr_bf = verify_certificate(ws_bf, cert_bf)
+        @test vr_bf.valid
+        @test t_bf_ver < 5.0
+        cert_bf_copy = deepcopy(cert_bf)
+        @test cert_bf_copy.steps[1].witness.flow_edges === cert_bf_copy.steps[2].witness.flow_edges
+        @test cert_bf_copy.steps[1].witness.flow_edges !== cert_bf.steps[1].witness.flow_edges
+        @test verify_certificate(ws_bf, cert_bf_copy).valid
+        ws_bf_prove = Workspace(m_big_flow; rules=:mixed)
+        t_bf_prove = @elapsed att_bf = prove_roof_duality(ws_bf_prove; contract_scc=true)
+        @test att_bf.stop_reason === :proved && att_bf.contracted_count == 7
+        @test t_bf_prove < 5.0
+        @test verify_certificate(ws_bf_prove, att_bf.certificate).valid
     end
 end
