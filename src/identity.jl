@@ -21,10 +21,30 @@ _freeze(x::SparseVector{Float64,Int}) =
     _Storage(:sparse_linear, size(x), copy(x.nzval), copy(x.nzind), Tuple{Int,Int}[], Int[])
 _freeze(x::SparseMatrixCSC{Float64,Int}) =
     _Storage(:sparse_quadratic, size(x), copy(x.nzval), copy(x.rowval), Tuple{Int,Int}[], copy(x.colptr))
-_freeze(x::Dict{Int,Float64}) =
-    _Storage(:dict_linear, (), collect(Float64, values(x)), collect(Int, keys(x)), Tuple{Int,Int}[], Int[])
-_freeze(x::Dict{Tuple{Int,Int},Float64}) =
-    _Storage(:dict_quadratic, (), collect(Float64, values(x)), Int[], collect(Tuple{Int,Int}, keys(x)), Int[])
+function _freeze(x::Dict{Int,Float64})
+    n = length(x)
+    vals = Vector{Float64}(undef, n)
+    inds = Vector{Int}(undef, n)
+    k = 0
+    @inbounds for (i, v) in x
+        k += 1
+        inds[k] = i
+        vals[k] = v
+    end
+    return _Storage(:dict_linear, (), vals, inds, Tuple{Int,Int}[], Int[])
+end
+function _freeze(x::Dict{Tuple{Int,Int},Float64})
+    n = length(x)
+    vals = Vector{Float64}(undef, n)
+    pairs = Vector{Tuple{Int,Int}}(undef, n)
+    k = 0
+    @inbounds for (p, v) in x
+        k += 1
+        pairs[k] = p
+        vals[k] = v
+    end
+    return _Storage(:dict_quadratic, (), vals, Int[], pairs, Int[])
+end
 _freeze(x) = throw(ArgumentError("unsupported objective storage $(typeof(x))"))
 
 function _deepcopy_tuple(@nospecialize(t::Tuple), dict::IdDict=IdDict())
@@ -117,6 +137,16 @@ end
 # with the `getfield` builtin so loops stay linear and compile once.
 @inline _entry_at(@nospecialize(x), i::Int) = x isa Tuple ? getfield(x, i) : x[i]
 
+function _tuple_equal(@nospecialize(a::Tuple), @nospecialize(b::Tuple))::Bool
+    a === b && return true
+    n = length(a)
+    n == length(b) || return false
+    for k in 1:n
+        _entry_at(a, k) == _entry_at(b, k) || return false
+    end
+    return true
+end
+
 _ints(@nospecialize(t)) = Int[_entry_at(t, i) for i in 1:length(t)]
 
 function _thaw(s::_Storage)
@@ -150,10 +180,25 @@ struct _Snapshot
     domain::QT.Domain
     perturbed::Bool
     max_perturbation::Rational{BigInt}
+    function _Snapshot(
+        @nospecialize(labels::Tuple),
+        label_type::Type,
+        state_type::Type,
+        linear::_Storage,
+        quadratic::_Storage,
+        scale::Float64,
+        offset::Float64,
+        sense::QT.Sense,
+        domain::QT.Domain,
+        perturbed::Bool,
+        max_perturbation::Rational{BigInt},
+    )
+        return new(labels, label_type, state_type, linear, quadratic, scale, offset, sense, domain, perturbed, max_perturbation)
+    end
 end
 
 _Snapshot(
-    labels::Tuple,
+    @nospecialize(labels::Tuple),
     label_type::Type,
     state_type::Type,
     linear::_Storage,

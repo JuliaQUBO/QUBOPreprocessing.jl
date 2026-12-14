@@ -252,3 +252,104 @@ end
         end
     end
 end
+
+@testset "exact dyadic Float64 transport fast path and BigInt-state export isolation" begin
+    R = Rational{BigInt}
+    QP = QUBOPreprocessing
+
+    # Exact Int128 cases (including typemin, 53-bit max, and 54-bit rejection)
+    int128_cases = [
+        (Int128(0), 0, true),
+        (Int128(1), 0, true),
+        (Int128(-1), 2, true),
+        (Int128(1) << 53, 0, true),
+        (-(Int128(1) << 53), 2, true),
+        ((Int128(1) << 53) - 1, 10, true),
+        ((Int128(1) << 53) + 1, 0, false),   # 54 significant bits -> fallback
+        (-((Int128(1) << 53) + 1), 4, false),
+        (typemin(Int128), 0, true),          # -2^127 has 1 significant bit
+        (typemax(Int128), 0, false),         # 127 significant bits -> fallback
+        (Int128(3), -2, true),               # negative den_shift (Spin -> Bool *4)
+        (Int128(1), 1022, true),             # floatmin(Float64) = 2^-1022
+        (Int128(1), 1023, false),            # subnormal -> fallback
+    ]
+    for (q, sh, expect_ok) in int128_cases
+        ok, v = QP._try_exact_dyadic_float64(q, sh)
+        @test ok == expect_ok
+        if ok
+            expected_r = sh >= 0 ? (R(q) // (big(1) << sh)) : (R(q) * (big(1) << (-sh)))
+            @test isfinite(v) && R(v) == expected_r
+            @test !signbit(v) || q < 0
+        end
+    end
+
+    # Multi-limb BigInt cases including values straddling 64-bit limb boundaries,
+    # deep shifts (like shift=94 on Float64 inputs), subnormal/overflow boundaries, and negative den_shift.
+    straddle_53 = ((big(1) << 53) - 1) << 40    # 53 sig bits spanning limbs 1 and 2
+    straddle_54 = ((big(1) << 53) + 1) << 40    # 54 sig bits spanning limbs 1 and 2
+    bigint_cases = [
+        (big(0), 94, true),
+        (straddle_53, 94, true),
+        (-straddle_53, 94, true),
+        (straddle_54, 94, false),
+        (-straddle_54, 94, false),
+        (big(1) << 200, 200, true),
+        (((big(1) << 53) - 1) << 971, 0, true),   # floatmax(Float64)
+        (((big(1) << 53) - 1) << 972, 0, false),  # overflow -> fallback
+        (big(1), 1022, true),                     # floatmin(Float64)
+        (big(1), 1023, false),                    # subnormal -> fallback
+        (big(3) << 64, 66, true),                 # exact across limb boundary with shift
+        (big(5), -2, true),                       # negative den_shift
+    ]
+    for (q, sh, expect_ok) in bigint_cases
+        ok, v = QP._try_exact_dyadic_float64(q, sh)
+        if Base.GMP.Limb === UInt64
+            @test ok == expect_ok
+        end
+        if ok
+            expected_r = sh >= 0 ? (R(q) // (big(1) << sh)) : (R(q) * (big(1) << (-sh)))
+            @test isfinite(v) && R(v) == expected_r
+            @test !signbit(v) || q < 0
+        end
+    end
+
+    # End-to-end BigInt-state workspace (wide exponent spread forces _IntegerState{BigInt})
+    # testing materialize(:none and :nearest), DomainGaugeMap (:spin and gauged :bool),
+    # deepcopy detachment, and export_model mutation isolation.
+    L_big = [1.0, 2.0^-80, -3.5, 0.25]
+    Q_big = [0.0 2.0^-80 -1.25 0.0;
+             0.0 0.0      0.5  -2.0^-75;
+             0.0 0.0      0.0   2.0^40;
+             0.0 0.0      0.0   0.0]
+    m_big = fixture([:a, :b, :c, :d], L_big, Q_big; domain=:bool, sense=:min)
+    ws_big = Workspace(m_big; rules=:mixed, integerize_scale=false)
+    @test ws_big._state.numeric isa QP._IntegerState{BigInt}
+    assume!(ws_big, :a, 1)
+    for (label, dmap) in (
+        ("unmapped", nothing),
+        ("spin_gauged", domain_map(ws_big; domain=:spin, gauge=[1, -1, 1, -1])),
+        ("bool_gauged", domain_map(ws_big; domain=:bool, gauge=[1, -1, 1, -1])),
+    )
+        res_f = materialize(ws_big; map=dmap, rounding=:nearest)
+        res_e = materialize(ws_big; map=dmap, coefficient_type=R)
+        out_f = export_model(res_f)
+        out_e = export_model(res_e)
+        n_free = QT.dimension(out_f)
+        @test n_free == 3
+        expected_err = abs(R(QT.offset(out_f)) - QT.offset(out_e))
+        for i in 1:n_free
+            expected_err = max(expected_err, abs(R(linear(out_f)[i]) - linear(out_e)[i]))
+            for j in (i + 1):n_free
+                expected_err = max(expected_err, abs(R(quadratic(out_f)[i, j]) - quadratic(out_e)[i, j]))
+            end
+        end
+        @test res_f.max_perturbation == expected_err
+        @test res_f.status === (iszero(expected_err) ? :certified : :rounded)
+        # Mutating export_model does not mutate ConditionedExport or its deepcopy
+        res_copy = deepcopy(res_f)
+        orig_l1 = linear(out_f)[1]
+        linear(out_f)[1] = 12345.0
+        @test linear(export_model(res_f))[1] == orig_l1
+        @test linear(export_model(res_copy))[1] == orig_l1
+    end
+end

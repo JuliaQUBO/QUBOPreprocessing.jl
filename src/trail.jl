@@ -154,6 +154,45 @@ mutable struct _IntegerState{I<:Integer}
     extensions::Int
 end
 
+mutable struct _LazyAdjPos <: AbstractVector{Dict{Int,Int}}
+    slots::Vector{Union{Nothing,Dict{Int,Int}}}
+    adjacency::Union{Vector{Vector{Pair{Int,Int128}}},Vector{Vector{Pair{Int,BigInt}}}}
+end
+
+Base.size(a::_LazyAdjPos) = size(a.slots)
+Base.IndexStyle(::Type{_LazyAdjPos}) = IndexLinear()
+
+function _build_adj_pos_row(adj_i::Vector{Pair{Int,I}}) where {I<:Integer}
+    d = Dict{Int,Int}()
+    sizehint!(d, length(adj_i))
+    @inbounds for k in eachindex(adj_i)
+        d[adj_i[k].first] = k
+    end
+    return d
+end
+
+@inline function Base.getindex(a::_LazyAdjPos, i::Int)::Dict{Int,Int}
+    @boundscheck checkbounds(a.slots, i)
+    d = @inbounds a.slots[i]
+    if d === nothing
+        adj = a.adjacency
+        d = adj isa Vector{Vector{Pair{Int,Int128}}} ?
+            _build_adj_pos_row(@inbounds adj[i]) :
+            _build_adj_pos_row(@inbounds adj[i])
+        @inbounds a.slots[i] = d
+    end
+    return d
+end
+
+@inline function Base.setindex!(a::_LazyAdjPos, d::Dict{Int,Int}, i::Int)
+    @boundscheck checkbounds(a.slots, i)
+    @inbounds a.slots[i] = d
+    return a
+end
+
+@inline _has_adj_pos(a::_LazyAdjPos, i::Int)::Bool = (@inbounds a.slots[i]) !== nothing
+@inline _has_adj_pos(::Vector{Dict{Int,Int}}, ::Int)::Bool = true
+
 # Topology-changing reductions (relation contractions and bounded local
 # eliminations) trail their exact field, degree and adjacency edits in
 # `_UndoReduction`. In `fixed`, `2` denotes free, `-1/0/1` constant-fixed,
@@ -163,7 +202,7 @@ mutable struct _Incremental
     denominators::_DyadicDenominators
     physical_constants::Vector{Union{Nothing,_Exact}}
     labels::Dict{Any,Int}
-    adj_pos::Vector{Dict{Int,Int}}
+    adj_pos::_LazyAdjPos
     fixed::Vector{Int8} # 2 denotes free in either source domain
     queue::Vector{Int}
     queued::BitVector
@@ -219,6 +258,11 @@ const _numeric_properties = (:adjacency, :fields, :constant, :lower, :upper,
     return getfield(st, name)
 end
 @inline function Base.setproperty!(st::_Incremental, name::Symbol, value)
+    if name === :numeric
+        setfield!(st, :numeric, value)
+        getfield(st, :adj_pos).adjacency = value.adjacency
+        return value
+    end
     name in _numeric_properties && return setproperty!(getfield(st, :numeric), name, value)
     return setfield!(st, name, value)
 end
@@ -300,6 +344,61 @@ end
 end
 @inline _physical_float(st::_Incremental, q::Integer) = Float64(_physical(st, q))
 @inline _physical_float(st::_Incremental, q::_Exact) = Float64(q)
+
+# Assemble the exact IEEE-754 binary64 value for a dyadic `q / 2^den_shift`
+# whenever it is zero or an exact normal binary64 (<= 53 significant bits and
+# unbiased exponent in [-1022, 1023]), without allocating BigInt/Rational or
+# depending on ambient BigFloat precision or hardware FTZ/rounding state.
+# Returns `(true, v)` when exact (zero rounding error) and `(false, 0.0)`
+# whenever subnormal, overflow, or >53-bit exact rounding must fall back.
+@inline function _try_exact_dyadic_float64(q::Int128, den_shift::Int)::Tuple{Bool,Float64}
+    iszero(q) && return (true, 0.0)
+    neg = q < 0
+    uq = neg ? reinterpret(UInt128, -q) : reinterpret(UInt128, q)
+    tz = trailing_zeros(uq)
+    nb = 128 - leading_zeros(uq)
+    sig_bits = nb - tz
+    sig_bits <= 53 || return (false, 0.0)
+    exp = nb - 1 - den_shift
+    (-1022 <= exp <= 1023) || return (false, 0.0)
+    sig_u64 = UInt64(uq >> tz)
+    frac = (sig_u64 << (53 - sig_bits)) & 0x000fffffffffffff
+    bits = (neg ? (UInt64(1) << 63) : UInt64(0)) | (UInt64(exp + 1023) << 52) | frac
+    return (true, reinterpret(Float64, bits))
+end
+
+@inline function _try_exact_dyadic_float64(q::BigInt, den_shift::Int)::Tuple{Bool,Float64}
+    @static if Base.GMP.Limb === UInt64
+        sz = q.size
+        sz == 0 && return (true, 0.0)
+        neg = sz < 0
+        nlimbs = neg ? -Int(sz) : Int(sz)
+        GC.@preserve q begin
+            ptr = q.d
+            top = unsafe_load(ptr, nlimbs)
+            nb = (nlimbs - 1) * 64 + (64 - leading_zeros(top))
+            k = 1
+            lo = unsafe_load(ptr, 1)
+            while lo == 0
+                k += 1
+                lo = unsafe_load(ptr, k)
+            end
+            bit_off = trailing_zeros(lo)
+            tz = (k - 1) * 64 + bit_off
+            sig_bits = nb - tz
+            sig_bits <= 53 || return (false, 0.0)
+            exp = nb - 1 - den_shift
+            (-1022 <= exp <= 1023) || return (false, 0.0)
+            hi = k < nlimbs ? unsafe_load(ptr, k + 1) : UInt64(0)
+            sig_u64 = bit_off == 0 ? lo : ((lo >> bit_off) | (hi << (64 - bit_off)))
+            frac = (sig_u64 << (53 - sig_bits)) & 0x000fffffffffffff
+            bits = (neg ? (UInt64(1) << 63) : UInt64(0)) | (UInt64(exp + 1023) << 52) | frac
+            return (true, reinterpret(Float64, bits))
+        end
+    else
+        return (false, 0.0)
+    end
+end
 
 function _grid_shift(q::_Exact)
     d = denominator(q)
