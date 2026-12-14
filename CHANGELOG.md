@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.3
+
+Performance fixes for budgeted roof-SCC, large exact-dyadic exports, and dense workspaces (#109–#111).
+
+- Eliminated per-length `Tuple` specialization in roof-duality and residual-SCC
+  flow commit/verification paths and certificate constructors, deferred
+  `_extract_flow_edges` and open-SCC witness tuple materialization until
+  reductions are emitted, switched large-tuple verification scans/comparisons to
+  `_entry_at`/`_tuple_equal`, and cached identical witness-state checks inside
+  `:roof_scc_pair` batch verification (#111).
+- Added a zero-allocation exact dyadic-to-`Float64` transport fast path for
+  `Int128` and 64-bit-limb `BigInt` grid coefficients (independent of ambient
+  `BigFloat` precision and FTZ/rounding state), falling back to exact
+  `_nearest_float64` outside 53-bit normal binary64 values; stored private
+  `ConditionedExport` arrays as concrete typed `Vector`s (#111).
+- Replaced eager per-vertex `adj_pos` dictionary construction in
+  `_incremental_integer` with lazy `_LazyAdjPos` (synchronized across `_regrid`
+  and `rollback!`), unrolled `_incremental_integer`, and made `_freeze(::Dict)`
+  single-pass (#111).
+- Allowed `ToQUBO` 0.9 and `Test` 1.10 in optional integration tests (#109, #110).
+
 ## 0.2.2
 
 Exact integer-grid workspace state, explicit scheduling policies and opt-in integer normalization (#104–#106).
