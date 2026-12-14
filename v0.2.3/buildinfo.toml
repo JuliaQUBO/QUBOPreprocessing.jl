@@ -1,0 +1,7 @@
+channel = "v0.2.3"
+commit = "0dc4cd2216ed037a9c661b098f4e78a124e7b560"
+release_tag = "v0.2.3"
+tree = "6d4b5b810ffefe31095f911a1411e7ac6d33ee08"
+package = "QUBOPreprocessing"
+dirty = false
+version = "0.2.3"
